@@ -21,10 +21,92 @@ function validTime(value) {
     /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
 }
 
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[char]);
+}
+
+async function sendClinicEmail(appointment) {
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = process.env.RESEND_FROM_EMAIL;
+  const to = process.env.RESEND_TO_EMAIL;
+
+  if (!apiKey || !from || !to) {
+    console.error("Resend configuration is incomplete.");
+    return false;
+  }
+
+  const name = escapeHtml(appointment.name);
+  const email = escapeHtml(appointment.email);
+  const phone = escapeHtml(appointment.phone);
+  const date = escapeHtml(appointment.date);
+  const time = escapeHtml(appointment.time);
+  const message = escapeHtml(appointment.message || "No additional message.");
+
+  const html = `
+    <h2>New Appointment Request</h2>
+    <p><strong>Clinic:</strong> DELIGHT DENTAL CARE</p>
+    <hr>
+    <p><strong>Patient name:</strong> ${name}</p>
+    <p><strong>Email:</strong> ${email}</p>
+    <p><strong>Phone:</strong> ${phone}</p>
+    <p><strong>Requested date:</strong> ${date}</p>
+    <p><strong>Requested time:</strong> ${time}</p>
+    <p><strong>Message:</strong> ${message}</p>
+    <hr>
+    <p>Status: Pending confirmation</p>
+  `;
+
+  const text = [
+    "NEW APPOINTMENT REQUEST",
+    "DELIGHT DENTAL CARE",
+    "",
+    `Patient: ${appointment.name}`,
+    `Email: ${appointment.email}`,
+    `Phone: ${appointment.phone}`,
+    `Date: ${appointment.date}`,
+    `Time: ${appointment.time}`,
+    `Message: ${appointment.message || "No additional message."}`,
+    "",
+    "Status: Pending confirmation"
+  ].join("\n");
+
+  try {
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${apiKey}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        from,
+        to: [to],
+        subject: "New Appointment Request - Delight Dental Care",
+        html,
+        text
+      })
+    });
+
+    if (!response.ok) {
+      console.error("Resend email failed with status:", response.status);
+      return false;
+    }
+
+    return true;
+  } catch (error) {
+    console.error("Resend request failed:", error.message);
+    return false;
+  }
+}
+
 export default async function handler(req, res) {
   const origin = req.headers.origin;
 
-  // CORS: allow the official GitHub Pages website.
   if (origin === ALLOWED_ORIGIN) {
     res.setHeader("Access-Control-Allow-Origin", ALLOWED_ORIGIN);
     res.setHeader("Vary", "Origin");
@@ -49,7 +131,6 @@ export default async function handler(req, res) {
     return send(res, 403, { error: "Origin not allowed." });
   }
 
-  // Read request data.
   let body = req.body;
 
   if (typeof body === "string") {
@@ -64,44 +145,24 @@ export default async function handler(req, res) {
     return send(res, 400, { error: "Invalid request data." });
   }
 
-  // Basic honeypot protection.
-  // The website form will later include a hidden "website" field.
-  if (
-    typeof body.website === "string" &&
-    body.website.trim() !== ""
-  ) {
+  if (typeof body.website === "string" && body.website.trim() !== "") {
     return send(res, 200, {
       success: true,
       message: "Your request has been received."
     });
   }
 
-  // Collect and clean form values.
-  const name = typeof body.name === "string"
-    ? body.name.trim()
-    : "";
-
+  const name = typeof body.name === "string" ? body.name.trim() : "";
   const email = typeof body.email === "string"
     ? body.email.trim().toLowerCase()
     : "";
-
-  const phone = typeof body.phone === "string"
-    ? body.phone.trim()
-    : "";
-
-  const date = typeof body.date === "string"
-    ? body.date.trim()
-    : "";
-
-  const time = typeof body.time === "string"
-    ? body.time.trim()
-    : "";
-
+  const phone = typeof body.phone === "string" ? body.phone.trim() : "";
+  const date = typeof body.date === "string" ? body.date.trim() : "";
+  const time = typeof body.time === "string" ? body.time.trim() : "";
   const message = typeof body.message === "string"
     ? body.message.trim()
     : "";
 
-  // Validate patient information.
   if (
     name.length < 2 ||
     name.length > 100 ||
@@ -118,7 +179,6 @@ export default async function handler(req, res) {
     });
   }
 
-  // Prevent appointments for dates already past in Nigeria.
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Africa/Lagos",
     year: "numeric",
@@ -132,7 +192,6 @@ export default async function handler(req, res) {
     });
   }
 
-  // Read server-side Supabase environment variables.
   const supabaseUrl =
     process.env.DELIGHT_SUPABASE_URL ||
     process.env.SUPABASE_URL;
@@ -152,7 +211,6 @@ export default async function handler(req, res) {
   }
 
   try {
-    // Save appointment in Supabase.
     const response = await fetch(
       `${supabaseUrl.replace(/\/$/, "")}/rest/v1/appointments`,
       {
@@ -164,9 +222,9 @@ export default async function handler(req, res) {
           "Prefer": "return=minimal"
         },
         body: JSON.stringify({
-          name: name,
-          email: email,
-          phone: phone,
+          name,
+          email,
+          phone,
           appointment_date: date,
           appointment_time: time,
           message: message || null,
@@ -177,27 +235,36 @@ export default async function handler(req, res) {
 
     if (!response.ok) {
       const errorDetails = await response.text();
-
-      console.error(
-        "Supabase insert failed:",
-        response.status,
-        errorDetails
-      );
+      console.error("Supabase insert failed:", response.status, errorDetails);
 
       return send(res, 502, {
         error: "We could not save your request. Please try again."
       });
     }
 
-    // Database save succeeded.
+    // The database save succeeded. Email failure must not undo it.
+    const notificationSent = await sendClinicEmail({
+      name,
+      email,
+      phone,
+      date,
+      time,
+      message
+    });
+
+    if (!notificationSent) {
+      console.error("Appointment saved, but clinic email notification failed.");
+    }
+
     return send(res, 201, {
       success: true,
       message:
-        "Your appointment request has been received. The clinic will contact you to confirm availability."
+        "Your appointment request has been received. The clinic will contact you to confirm availability.",
+      notificationSent
     });
 
   } catch (error) {
-    console.error("Appointment API error:", error);
+    console.error("Appointment API error:", error.message);
 
     return send(res, 500, {
       error: "Service temporarily unavailable. Please try again later."
