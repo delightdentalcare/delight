@@ -1837,7 +1837,9 @@
         <input id="booking-time"
                type="time"
                name="preferred_time"
-               aria-label="Preferred appointment time"
+               min="06:00"
+               max="18:00"
+               aria-label="Preferred appointment time (6:00 AM–6:00 PM)"
                required>
 
         <label class="sr-only" for="booking-service">
@@ -2021,7 +2023,7 @@
         try {
 
           const response = await fetch(
-          'https://delight-plum.vercel.app/api/appointments',
+            'https://delight-plum.vercel.app/api/appointments',
             {
               method: 'POST',
               headers: {
@@ -2031,12 +2033,25 @@
             }
           );
 
-          const result = await response.json();
+          // Read the response safely. The API returns errors in `error`,
+          // not always in `message`; reading only `message` hid the real cause.
+          const responseText = await response.text();
+          let result = {};
 
-          if (!response.ok || !result.success) {
-            throw new Error(
-              result.message || 'Unable to submit your request. Please try again.'
-            );
+          try {
+            result = responseText ? JSON.parse(responseText) : {};
+          } catch {
+            result = { error: responseText };
+          }
+
+          if (!response.ok || result.success !== true) {
+            const serverMessage =
+              result.error ||
+              result.message ||
+              result.details ||
+              `The appointment server returned HTTP ${response.status}.`;
+
+            throw new Error(serverMessage);
           }
 
           if (result.notificationSent) {
@@ -2064,9 +2079,14 @@
           appointmentStatus.style.color = '#b42318';
           appointmentStatus.style.background = '#fff0ef';
 
-          appointmentStatus.textContent =
-            error.message ||
-            'Something went wrong. Please check your connection and try again.';
+          if (error instanceof TypeError && /fetch|network/i.test(error.message)) {
+            appointmentStatus.textContent =
+              'Could not connect to the appointment server. Check your internet connection. If the problem continues, this may be a browser network or CORS issue.';
+          } else {
+            appointmentStatus.textContent =
+              error.message ||
+              'Something went wrong. Please try again.';
+          }
 
         } finally {
 
