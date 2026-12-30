@@ -1,5 +1,7 @@
-
-const ALLOWED_ORIGIN = "https://delightdentalcare.github.io";
+const ALLOWED_ORIGINS = new Set([
+  "https://delightdentalcare.github.io",
+  "https://delight-plum.vercel.app"
+]);
 
 function send(res, status, data) {
   return res.status(status).json(data);
