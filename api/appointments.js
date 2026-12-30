@@ -1,3 +1,4 @@
+
 const ALLOWED_ORIGINS = new Set([
   "https://delightdentalcare.github.io",
   "https://delight-plum.vercel.app"
@@ -8,19 +9,26 @@ function send(res, status, data) {
 }
 
 function validDate(value) {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+  if (
+    typeof value !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(value)
+  ) {
     return false;
   }
 
   const parsed = new Date(`${value}T00:00:00.000Z`);
 
-  return !Number.isNaN(parsed.getTime()) &&
-    parsed.toISOString().slice(0, 10) === value;
+  return (
+    !Number.isNaN(parsed.getTime()) &&
+    parsed.toISOString().slice(0, 10) === value
+  );
 }
 
 function validTime(value) {
-  return typeof value === "string" &&
-    /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+  return (
+    typeof value === "string" &&
+    /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
+  );
 }
 
 function escapeHtml(value) {
@@ -48,7 +56,9 @@ async function sendClinicEmail(appointment) {
   const phone = escapeHtml(appointment.phone);
   const date = escapeHtml(appointment.date);
   const time = escapeHtml(appointment.time);
-  const message = escapeHtml(appointment.message || "No additional message.");
+  const message = escapeHtml(
+    appointment.message || "No additional message."
+  );
 
   const html = `
     <h2>New Appointment Request</h2>
@@ -95,7 +105,10 @@ async function sendClinicEmail(appointment) {
     });
 
     if (!response.ok) {
-      console.error("Resend email failed with status:", response.status);
+      console.error(
+        "Resend email failed with status:",
+        response.status
+      );
       return false;
     }
 
@@ -109,28 +122,45 @@ async function sendClinicEmail(appointment) {
 export default async function handler(req, res) {
   const origin = req.headers.origin;
 
-  if (origin === ALLOWED_ORIGIN) {
-    res.setHeader("Access-Control-Allow-Origin", ALLOWED_ORIGIN);
+  // CORS: allow only the two approved website origins.
+  if (origin && ALLOWED_ORIGINS.has(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
-    res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    res.setHeader(
+      "Access-Control-Allow-Methods",
+      "POST, OPTIONS"
+    );
+    res.setHeader(
+      "Access-Control-Allow-Headers",
+      "Content-Type"
+    );
   }
 
+  // Handle browser preflight requests.
   if (req.method === "OPTIONS") {
-    if (origin && origin !== ALLOWED_ORIGIN) {
-      return send(res, 403, { error: "Origin not allowed." });
+    if (origin && !ALLOWED_ORIGINS.has(origin)) {
+      return send(res, 403, {
+        error: "Origin not allowed."
+      });
     }
 
     return res.status(204).end();
   }
 
+  // Only POST requests are accepted.
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST, OPTIONS");
-    return send(res, 405, { error: "Method not allowed." });
+
+    return send(res, 405, {
+      error: "Method not allowed."
+    });
   }
 
-  if (origin && origin !== ALLOWED_ORIGIN) {
-    return send(res, 403, { error: "Origin not allowed." });
+  // Reject requests from unapproved browser origins.
+  if (origin && !ALLOWED_ORIGINS.has(origin)) {
+    return send(res, 403, {
+      error: "Origin not allowed."
+    });
   }
 
   let body = req.body;
@@ -139,32 +169,64 @@ export default async function handler(req, res) {
     try {
       body = JSON.parse(body);
     } catch {
-      return send(res, 400, { error: "Invalid request data." });
+      return send(res, 400, {
+        error: "Invalid request data."
+      });
     }
   }
 
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return send(res, 400, { error: "Invalid request data." });
+  if (
+    !body ||
+    typeof body !== "object" ||
+    Array.isArray(body)
+  ) {
+    return send(res, 400, {
+      error: "Invalid request data."
+    });
   }
 
-  if (typeof body.website === "string" && body.website.trim() !== "") {
+  // Quietly ignore automated form submissions.
+  if (
+    typeof body.website === "string" &&
+    body.website.trim() !== ""
+  ) {
     return send(res, 200, {
       success: true,
       message: "Your request has been received."
     });
   }
 
-  const name = typeof body.name === "string" ? body.name.trim() : "";
-  const email = typeof body.email === "string"
-    ? body.email.trim().toLowerCase()
-    : "";
-  const phone = typeof body.phone === "string" ? body.phone.trim() : "";
-  const date = typeof body.date === "string" ? body.date.trim() : "";
-  const time = typeof body.time === "string" ? body.time.trim() : "";
-  const message = typeof body.message === "string"
-    ? body.message.trim()
-    : "";
+  const name =
+    typeof body.name === "string"
+      ? body.name.trim()
+      : "";
 
+  const email =
+    typeof body.email === "string"
+      ? body.email.trim().toLowerCase()
+      : "";
+
+  const phone =
+    typeof body.phone === "string"
+      ? body.phone.trim()
+      : "";
+
+  const date =
+    typeof body.date === "string"
+      ? body.date.trim()
+      : "";
+
+  const time =
+    typeof body.time === "string"
+      ? body.time.trim()
+      : "";
+
+  const message =
+    typeof body.message === "string"
+      ? body.message.trim()
+      : "";
+
+  // Validate appointment information.
   if (
     name.length < 2 ||
     name.length > 100 ||
@@ -181,6 +243,7 @@ export default async function handler(req, res) {
     });
   }
 
+  // Prevent appointments for dates that have already passed.
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Africa/Lagos",
     year: "numeric",
@@ -194,6 +257,7 @@ export default async function handler(req, res) {
     });
   }
 
+  // Supabase configuration.
   const supabaseUrl =
     process.env.DELIGHT_SUPABASE_URL ||
     process.env.SUPABASE_URL;
@@ -205,7 +269,9 @@ export default async function handler(req, res) {
     process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (!supabaseUrl || !supabaseKey) {
-    console.error("Missing Supabase server environment variables.");
+    console.error(
+      "Missing Supabase server environment variables."
+    );
 
     return send(res, 500, {
       error: "Appointment service is temporarily unavailable."
@@ -213,6 +279,7 @@ export default async function handler(req, res) {
   }
 
   try {
+    // Save the appointment in Supabase first.
     const response = await fetch(
       `${supabaseUrl.replace(/\/$/, "")}/rest/v1/appointments`,
       {
@@ -237,14 +304,19 @@ export default async function handler(req, res) {
 
     if (!response.ok) {
       const errorDetails = await response.text();
-      console.error("Supabase insert failed:", response.status, errorDetails);
+
+      console.error(
+        "Supabase insert failed:",
+        response.status,
+        errorDetails
+      );
 
       return send(res, 502, {
         error: "We could not save your request. Please try again."
       });
     }
 
-    // The database save succeeded. Email failure must not undo it.
+    // Send the clinic notification after a successful database save.
     const notificationSent = await sendClinicEmail({
       name,
       email,
@@ -255,7 +327,9 @@ export default async function handler(req, res) {
     });
 
     if (!notificationSent) {
-      console.error("Appointment saved, but clinic email notification failed.");
+      console.error(
+        "Appointment saved, but clinic email notification failed."
+      );
     }
 
     return send(res, 201, {
@@ -266,7 +340,10 @@ export default async function handler(req, res) {
     });
 
   } catch (error) {
-    console.error("Appointment API error:", error.message);
+    console.error(
+      "Appointment API error:",
+      error.message
+    );
 
     return send(res, 500, {
       error: "Service temporarily unavailable. Please try again later."
